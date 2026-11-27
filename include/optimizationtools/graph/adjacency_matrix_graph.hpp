@@ -1,16 +1,94 @@
 #pragma once
 
-#include "optimizationtools/graph/abstract_graph.hpp"
+#include "optimizationtools/graph/common.hpp"
 
 #include <vector>
+#include <algorithm>
+#include <iterator>
+#include <cstddef>
 
 namespace optimizationtools
 {
 
-class AdjacencyMatrixGraph: public AbstractGraph
+class AdjacencyMatrixGraph
 {
 
 public:
+
+    /**
+     * Iterator over the neighbors of a vertex.
+     *
+     * It walks the row of the vertex in the adjacency matrix and skips the
+     * non-neighbors. It doesn't store anything in the graph, so iterating
+     * over the neighbors of several vertices at the same time, from one or
+     * several threads, is safe.
+     */
+    class const_iterator
+    {
+
+    public:
+
+        typedef std::forward_iterator_tag iterator_category;
+        typedef VertexId value_type;
+        typedef std::ptrdiff_t difference_type;
+        typedef const VertexId* pointer;
+        typedef const VertexId& reference;
+
+        /** Constructor. */
+        const_iterator(
+                const AdjacencyMatrixGraph* graph,
+                VertexId vertex_id,
+                VertexId neighbor_id):
+            graph_(graph),
+            vertex_id_(vertex_id),
+            neighbor_id_(neighbor_id)
+        {
+            skip_non_neighbors();
+        }
+
+        inline reference operator*() const { return neighbor_id_; }
+
+        inline pointer operator->() const { return &neighbor_id_; }
+
+        inline const_iterator& operator++()
+        {
+            ++neighbor_id_;
+            skip_non_neighbors();
+            return *this;
+        }
+
+        inline const_iterator operator++(int)
+        {
+            const_iterator it = *this;
+            ++(*this);
+            return it;
+        }
+
+        inline bool operator==(const const_iterator& it) const { return neighbor_id_ == it.neighbor_id_; }
+
+        inline bool operator!=(const const_iterator& it) const { return neighbor_id_ != it.neighbor_id_; }
+
+    private:
+
+        /** Move to the next neighbor, or to the end. */
+        inline void skip_non_neighbors()
+        {
+            while (neighbor_id_ < graph_->number_of_vertices()
+                    && !graph_->has_edge(vertex_id_, neighbor_id_)) {
+                ++neighbor_id_;
+            }
+        }
+
+        /** Graph. */
+        const AdjacencyMatrixGraph* graph_;
+
+        /** Vertex whose neighbors are iterated over. */
+        VertexId vertex_id_;
+
+        /** Current neighbor; 'number_of_vertices()' for the end iterator. */
+        VertexId neighbor_id_;
+
+    };
 
     /*
      * Structures
@@ -32,42 +110,51 @@ public:
      * Constructors and destructor
      */
 
-    /** Destructor. */
-    inline virtual ~AdjacencyMatrixGraph() { }
-
-    virtual AdjacencyMatrixGraph* clone() const override
-    {
-        return new AdjacencyMatrixGraph(*this);
-    }
+    /** Create a graph from another graph type. */
+    template<typename Graph>
+    explicit AdjacencyMatrixGraph(
+            const Graph& graph);
 
     /*
      * Getters
      */
 
-    inline VertexPos number_of_vertices() const override { return vertices_.size(); }
+    inline VertexPos number_of_vertices() const { return vertices_.size(); }
 
-    inline EdgeId number_of_edges() const override { return number_of_edges_; }
+    inline EdgeId number_of_edges() const { return number_of_edges_; }
 
-    inline VertexId degree(VertexId v) const override { return vertices_[v].degree; }
+    inline VertexId degree(VertexId v) const { return vertices_[v].degree; }
 
-    virtual VertexPos highest_degree() const override { return highest_degree_; }
+    VertexPos highest_degree() const { return highest_degree_; }
 
-    inline Weight weight(VertexId v) const override { return vertices_[v].weight; }
+    inline Weight weight(VertexId v) const { return vertices_[v].weight; }
 
-    virtual Weight total_weight() const override { return total_weight_; };
+    Weight total_weight() const { return total_weight_; };
 
-    virtual const_iterator neighbors_begin(VertexId vertex_id) const override
+    /** Get the density of the graph. */
+    inline double density() const { return optimizationtools::density(*this); }
+
+    /** Get the average degree of the graph. */
+    inline double average_degree() const { return optimizationtools::average_degree(*this); }
+
+    /** Check if vertex index 'vertex_id' is within the correct range. */
+    inline void check_vertex_index(VertexId vertex_id) const { optimizationtools::check_vertex_index(*this, vertex_id); }
+
+    /**
+     * Get an iterator pointing to the first neighbor of a vertex.
+     *
+     * Iterating over all the neighbors of a vertex takes
+     * O(number_of_vertices()).
+     */
+    inline const_iterator neighbors_begin(VertexId vertex_id) const
     {
-        neighbors_tmp_.clear();
-        for (VertexId vertex_id_2 = 0; vertex_id_2 < number_of_vertices(); ++vertex_id_2)
-            if (has_edge(vertex_id, vertex_id_2))
-                neighbors_tmp_.push_back(vertex_id_2);
-        return neighbors_tmp_.begin();
+        return const_iterator(this, vertex_id, 0);
     }
 
-    virtual const_iterator neighbors_end(VertexId) const override
+    /** Get an iterator pointing past the last neighbor of a vertex. */
+    inline const_iterator neighbors_end(VertexId vertex_id) const
     {
-        return neighbors_tmp_.end();
+        return const_iterator(this, vertex_id, number_of_vertices());
     }
 
     /**
@@ -77,7 +164,9 @@ public:
             VertexId vertex_id_1,
             VertexId vertex_id_2) const
     {
-        return adjacency_matrix_[(std::max)(vertex_id_1, vertex_id_2)][std::min(vertex_id_1, vertex_id_2)];
+        if (vertex_id_1 == vertex_id_2)
+            return false;
+        return adjacency_matrix_[(std::max)(vertex_id_1, vertex_id_2)][(std::min)(vertex_id_1, vertex_id_2)];
     }
 
 private:
@@ -87,7 +176,7 @@ private:
      */
 
     /** Constructor. */
-    inline AdjacencyMatrixGraph(): AbstractGraph() { }
+    inline AdjacencyMatrixGraph() { }
 
     /*
      * Private attributes
@@ -108,9 +197,6 @@ private:
     /** Maximum degree. */
     Weight total_weight_ = 0;
 
-    /** Vector filled and returned by the 'adjacency_list' method. */
-    mutable std::vector<VertexId> neighbors_tmp_;
-
     friend class AdjacencyMatrixGraphBuilder;
 };
 
@@ -118,6 +204,9 @@ class AdjacencyMatrixGraphBuilder
 {
 
 public:
+
+    /** Constructor. */
+    AdjacencyMatrixGraphBuilder() { };
 
     /** Add a vertex. */
     VertexId add_vertex(Weight weight = 1)
@@ -137,9 +226,11 @@ public:
             VertexId vertex_id_1,
             VertexId vertex_id_2)
     {
-        if (graph_.has_edge(vertex_id_1, vertex_id_2))
+        if (vertex_id_1 == vertex_id_2
+                || graph_.has_edge(vertex_id_1, vertex_id_2)) {
             return false;
-        graph_.adjacency_matrix_[(std::max)(vertex_id_1, vertex_id_2)][std::min(vertex_id_1, vertex_id_2)] = true;
+        }
+        graph_.adjacency_matrix_[(std::max)(vertex_id_1, vertex_id_2)][(std::min)(vertex_id_1, vertex_id_2)] = true;
         graph_.number_of_edges_++;
         graph_.vertices_[vertex_id_1].degree++;
         graph_.vertices_[vertex_id_2].degree++;
@@ -153,7 +244,7 @@ public:
     {
         if (!graph_.has_edge(vertex_id_1, vertex_id_2))
             return false;
-        graph_.adjacency_matrix_[(std::max)(vertex_id_1, vertex_id_2)][std::min(vertex_id_1, vertex_id_2)] = false;
+        graph_.adjacency_matrix_[(std::max)(vertex_id_1, vertex_id_2)][(std::min)(vertex_id_1, vertex_id_2)] = false;
         graph_.number_of_edges_--;
         graph_.vertices_[vertex_id_1].degree--;
         graph_.vertices_[vertex_id_2].degree--;
@@ -176,8 +267,14 @@ public:
     /** Build. */
     AdjacencyMatrixGraph build()
     {
-        graph_.total_weight_ = graph_.compute_total_weight();
-        graph_.highest_degree_ = graph_.compute_highest_degree();
+        for (VertexId vertex_id = 0;
+                vertex_id < this->graph_.number_of_vertices();
+                ++vertex_id) {
+            this->graph_.total_weight_ += this->graph_.weight(vertex_id);
+            this->graph_.highest_degree_ = (std::max)(
+                    this->graph_.highest_degree_,
+                    this->graph_.degree(vertex_id));
+        }
         return std::move(graph_);
     }
 
@@ -190,13 +287,29 @@ private:
     /** Graph. */
     AdjacencyMatrixGraph graph_;
 
-    /*
-     * Private methods
-     */
-
-    /** Constructor. */
-    AdjacencyMatrixGraphBuilder() { };
-
 };
+
+template <typename Graph>
+AdjacencyMatrixGraph::AdjacencyMatrixGraph(
+        const Graph& graph)
+{
+    AdjacencyMatrixGraphBuilder graph_builder;
+    for (VertexId vertex_id = 0;
+            vertex_id < graph.number_of_vertices();
+            ++vertex_id) {
+        graph_builder.add_vertex(graph.weight(vertex_id));
+    }
+    for (VertexId vertex_id = 0;
+            vertex_id < graph.number_of_vertices();
+            ++vertex_id) {
+        for (auto it = graph.neighbors_begin(vertex_id);
+                it != graph.neighbors_end(vertex_id);
+                ++it) {
+            if (vertex_id > *it)
+                graph_builder.add_edge(vertex_id, *it);
+        }
+    }
+    *this = graph_builder.build();
+}
 
 }
